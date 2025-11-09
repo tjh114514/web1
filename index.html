@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TouchGBA - 触屏GBA模拟器</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome -->
+  <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#3B82F6',
+            secondary: '#6366F1',
+            accent: '#F472B6',
+            dark: '#0F172A',
+            light: '#F1F5F9',
+            'gba-blue': '#3A86FF',
+            'gba-purple': '#8338EC',
+            'gba-pink': '#FF006E',
+            'gba-teal': '#4CC9F0'
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            pixel: ['VT323', 'monospace']
+          },
+          animation: {
+            'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+            'glow': 'glow 2s ease-in-out infinite alternate'
+          },
+          keyframes: {
+            glow: {
+              '0%': { boxShadow: '0 0 5px rgba(59, 130, 246, 0.5)' },
+              '100%': { boxShadow: '0 0 20px rgba(59, 130, 246, 0.8)' }
+            }
+          }
+        }
+      }
+    }
+  </script>
+  
+  <style type="text/tailwindcss">
+    @layer utilities {
+      .text-shadow {
+        text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+      }
+      .text-shadow-lg {
+        text-shadow: 0 4px 8px rgba(0, 0, 0, 0.8);
+      }
+      .btn-3d {
+        @apply relative transform transition-all duration-150 active:translate-y-1 active:shadow-inner;
+      }
+      .btn-3d::after {
+        content: '';
+        @apply absolute left-0 bottom-0 w-full h-full bg-black opacity-20 rounded-lg -z-10;
+      }
+      .btn-3d:active::after {
+        @apply opacity-0;
+      }
+      .crt-effect {
+        position: relative;
+        overflow: hidden;
+      }
+      .crt-effect::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(
+          to bottom,
+          rgba(255, 255, 255, 0) 0%,
+          rgba(255, 255, 255, 0.03) 50%,
+          rgba(255, 255, 255, 0) 100%
+        );
+        background-size: 100% 4px;
+        pointer-events: none;
+        z-index: 10;
+      }
+      .pixelated {
+        image-rendering: pixelated;
+        image-rendering: -moz-crisp-edges;
+        image-rendering: crisp-edges;
+      }
+      .glass {
+        @apply bg-white/10 backdrop-blur-md border border-white/20;
+      }
+    }
+  </style>
+</head>
+<body class="bg-dark text-light min-h-screen overflow-hidden">
+  <!-- Loading Screen -->
+  <div id="loading-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-dark">
+    <div class="w-24 h-24 mb-4 relative">
+      <div class="absolute inset-0 rounded-full border-4 border-gba-blue animate-pulse"></div>
+      <div class="absolute inset-2 rounded-full border-4 border-gba-purple animate-pulse" style="animation-delay: 0.2s"></div>
+      <div class="absolute inset-4 rounded-full border-4 border-gba-pink animate-pulse" style="animation-delay: 0.4s"></div>
+    </div>
+    <h2 class="text-xl font-pixel text-gba-teal mb-2">加载中...</h2>
+    <p class="text-sm text-gray-400">正在初始化模拟器核心</p>
+  </div>
+
+  <!-- Main Container -->
+  <div id="app" class="hidden flex flex-col h-screen">
+    <!-- Header -->
+    <header class="glass p-3 flex justify-between items-center">
+      <h1 class="text-xl font-bold text-gba-blue text-shadow">
+        <i class="fa fa-gamepad mr-2"></i>TouchGBA
+      </h1>
+      <div class="flex space-x-2">
+        <button id="menu-btn" class="p-2 rounded-full hover:bg-white/20 transition-colors">
+          <i class="fa fa-bars"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Game Screen Container -->
+    <div class="flex-1 flex flex-col items-center justify-center p-2 relative">
+      <div id="game-container" class="relative aspect-[320/240] w-full max-w-lg crt-effect rounded-lg overflow-hidden shadow-2xl">
+        <canvas id="game-canvas" class="w-full h-full pixelated"></canvas>
+        
+        <!-- Game Overlay -->
+        <div id="game-overlay" class="absolute inset-0 bg-black/70 flex flex-col items-center justify-center hidden">
+          <h2 class="text-2xl font-bold mb-4 text-gba-pink">游戏暂停</h2>
+          <div class="flex space-x-4">
+            <button id="resume-btn" class="btn-3d bg-gba-blue px-4 py-2 rounded-lg font-bold">
+              继续
+            </button>
+            <button id="restart-btn" class="btn-3d bg-gba-purple px-4 py-2 rounded-lg font-bold">
+              重启
+            </button>
+          </div>
+        </div>
+      </div>
+      
+      <!-- FPS Counter -->
+      <div id="fps-counter" class="absolute top-2 right-2 glass px-2 py-1 rounded text-xs font-mono">
+        60 FPS
+      </div>
+    </div>
+
+    <!-- Virtual Controls -->
+    <div id="controls-container" class="glass p-4 flex flex-col items-center">
+      <!-- Directional Pad -->
+      <div class="flex justify-between w-full mb-4">
+        <div class="flex flex-col items-center">
+          <button id="btn-up" class="btn-3d bg-gba-blue w-16 h-16 rounded-full mb-2 flex items-center justify-center text-xl">
+            <i class="fa fa-caret-up"></i>
+          </button>
+          <div class="flex space-x-2">
+            <button id="btn-left" class="btn-3d bg-gba-blue w-16 h-16 rounded-full flex items-center justify-center text-xl">
+              <i class="fa fa-caret-left"></i>
+            </button>
+            <button id="btn-down" class="btn-3d bg-gba-blue w-16 h-16 rounded-full flex items-center justify-center text-xl">
+              <i class="fa fa-caret-down"></i>
+            </button>
+            <button id="btn-right" class="btn-3d bg-gba-blue w-16 h-16 rounded-full flex items-center justify-center text-xl">
+              <i class="fa fa-caret-right"></i>
+            </button>
+          </div>
+        </div>
+        
+        <!-- Action Buttons -->
+        <div class="flex flex-col items-center">
+          <div class="flex space-x-2 mb-2">
+            <button id="btn-l" class="btn-3d bg-gba-purple w-12 h-12 rounded-full flex items-center justify-center">
+              L
+            </button>
+            <button id="btn-r" class="btn-3d bg-gba-purple w-12 h-12 rounded-full flex items-center justify-center">
+              R
+            </button>
+          </div>
+          <div class="flex space-x-2">
+            <button id="btn-b" class="btn-3d bg-gba-pink w-16 h-16 rounded-full flex items-center justify-center text-xl">
+              B
+            </button>
+            <button id="btn-a" class="btn-3d bg-gba-pink w-16 h-16 rounded-full flex items-center justify-center text-xl">
+              A
+            </button>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Start/Select Buttons -->
+      <div class="flex space-x-4">
+        <button id="btn-select" class="btn-3d bg-gba-teal px-6 py-2 rounded-lg">
+          Select
+        </button>
+        <button id="btn-start" class="btn-3d bg-gba-teal px-6 py-2 rounded-lg">
+          Start
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Menu Overlay -->
+  <div id="menu-overlay" class="fixed inset-0 z-40 bg-black/80 backdrop-blur-sm hidden">
+    <div class="h-full w-64 bg-dark glass ml-auto p-4 flex flex-col">
+      <div class="flex justify-between items-center mb-6">
+        <h2 class="text-xl font-bold text-gba-blue">菜单</h2>
+        <button id="close-menu" class="p-2 rounded-full hover:bg-white/20">
+          <i class="fa fa-times"></i>
+        </button>
+      </div>
+      
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">加载ROM</label>
+          <div class="relative">
+            <input type="file" id="rom-file" accept=".gba,.zip" class="hidden">
+            <button id="load-rom-btn" class="w-full btn-3d bg-gba-blue px-4 py-2 rounded-lg">
+              <i class="fa fa-folder-open mr-2"></i>选择ROM文件
+            </button>
+          </div>
+        </div>
+        
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">保存状态</label>
+          <button id="save-state-btn" class="w-full btn-3d bg-gba-purple px-4 py-2 rounded-lg">
+            <i class="fa fa-save mr-2"></i>保存当前进度
+          </button>
+        </div>
+        
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">加载状态</label>
+          <button id="load-state-btn" class="w-full btn-3d bg-gba-purple px-4 py-2 rounded-lg">
+            <i class="fa fa-folder-open mr-2"></i>加载已保存进度
+          </button>
+        </div>
+        
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">屏幕滤镜</label>
+          <select id="filter-select" class="w-full bg-dark border border-gray-700 rounded-lg p-2">
+            <option value="none">无滤镜</option>
+            <option value="crt">CRT效果</option>
+            <option value="pixel">像素增强</option>
+          </select>
+        </div>
+        
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">按键透明度</label>
+          <input type="range" id="opacity-slider" min="0.3" max="1" step="0.1" value="0.8" class="w-full">
+        </div>
+        
+        <div>
+          <label class="block text-sm text-gray-400 mb-1">声音</label>
+          <div class="flex items-center">
+            <button id="sound-toggle" class="btn-3d bg-gba-teal px-4 py-2 rounded-lg">
+              <i class="fa fa-volume-up mr-2"></i>开启
+            </button>
+          </div>
+        </div>
+        
+        <div class="mt-auto pt-4 border-t border-gray-700">
+          <button id="about-btn" class="w-full btn-3d bg-gray-700 px-4 py-2 rounded-lg">
+            <i class="fa fa-info-circle mr-2"></i>关于
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- About Dialog -->
+  <div id="about-dialog" class="fixed inset-0 z-50 flex items-center justify-center hidden">
+    <div class="absolute inset-0 bg-black/70"></div>
+    <div class="bg-dark glass rounded-lg p-6 max-w-md w-full z-10">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-xl font-bold text-gba-blue">关于 TouchGBA</h2>
+        <button id="close-about" class="p-2 rounded-full hover:bg-white/20">
+          <i class="fa fa-times"></i>
+        </button>
+      </div>
+      <div class="text-sm text-gray-300">
+        <p class="mb-4">TouchGBA 是一个基于 WebAssembly 的 GBA 模拟器，专为触屏设备设计。</p>
+        <p class="mb-4">支持的功能：</p>
+        <ul class="list-disc pl-5 mb-4 space-y-1">
+          <li>GBA 游戏 ROM 加载与运行</li>
+          <li>触屏虚拟按键控制</li>
+          <li>游戏进度保存与加载</li>
+          <li>屏幕滤镜效果</li>
+          <li>按键透明度调节</li>
+        </ul>
+        <p class="text-xs text-gray-500">© 2025 TouchGBA. 仅供个人使用。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 glass px-4 py-2 rounded-lg shadow-lg hidden">
+    <p id="toast-message"></p>
+  </div>
+
+  <script>
+    // 模拟器核心（模拟实现）
+    const GBACore = {
+      romLoaded: false,
+      isRunning: false,
+      frameCount: 0,
+      lastFpsUpdate: Date.now(),
+      fps: 0,
+      
+      // 初始化模拟器
+      init: function(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        
+        // 设置Canvas尺寸为GBA原生分辨率
+        canvas.width = 320;
+        canvas.height = 240;
+        
+        // 加载默认测试画面
+        this.loadTestPattern();
+        
+        // 模拟初始化完成
+        setTimeout(() => {
+          document.getElementById('loading-screen').classList.add('hidden');
+          document.getElementById('app').classList.remove('hidden');
+        }, 1500);
+        
+        return true;
+      },
+      
+      // 加载测试画面
+      loadTestPattern: function() {
+        const ctx = this.ctx;
+        const width = this.canvas.width;
+        const height = this.canvas.height;
+        
+        // 清空画布
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, width, height);
+        
+        // 绘制测试图案
+        ctx.fillStyle = '#0f0';
+        ctx.fillRect(10, 10, width - 20, height - 20);
+        
+        ctx.fillStyle = '#000';
+        ctx.font = '16px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('TouchGBA 模拟器', width / 2, height / 2 - 20);
+        ctx.fillText('请加载GBA ROM文件', width / 2, height / 2);
+        ctx.fillText('(文件格式: .gba 或 .zip)', width / 2, height / 2 + 20);
+        
+        // 绘制游戏手柄图标
+        ctx.fillStyle = '#3B82F6';
+        ctx.beginPath();
+        ctx.arc(width / 2, height / 2 + 60, 30, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.fillStyle = '#000';
+        ctx.beginPath();
+        ctx.moveTo(width / 2 - 15, height / 2 + 60);
+        ctx.lineTo(width / 2 + 15, height / 2 + 60);
+        ctx.moveTo(width / 2, height / 2 + 45);
+        ctx.lineTo(width / 2, height / 2 + 75);
+        ctx.stroke();
+      },
+      
+      // 加载ROM文件
+      loadROM: function(fileData) {
+        // 模拟ROM加载
+        console.log('加载ROM文件:', fileData);
+        
+        // 在实际实现中，这里会将ROM数据传递给WASM核心
+        // 这里仅做模拟
+        this.romLoaded = true;
+        this.isRunning = true;
+        
+        // 隐藏游戏暂停 overlay
+        document.getElementById('game-overlay').classList.add('hidden');
+        
+        // 显示加载成功提示
+        showToast('ROM加载成功');
+        
+        // 开始游戏循环
+        this.lastFrameTime = Date.now();
+        requestAnimationFrame(() => this.gameLoop());
+        
+        return true;
+      },
+      
+      // 游戏主循环
+      gameLoop: function() {
+        if (!this.isRunning || !this.romLoaded) return;
+        
+        const now = Date.now();
+        const deltaTime = now - this.lastFrameTime;
+        
+        // 模拟GBA的60fps帧率
+        if (deltaTime >= 16.666) {
+          this.update();
+          this.render();
+          this.lastFrameTime = now;
+          
+          // 更新帧率计数
+          this.frameCount++;
+          if (now - this.lastFpsUpdate >= 1000) {
+            this.fps = this.frameCount;
+            this.frameCount = 0;
+            this.lastFpsUpdate = now;
+            
+            // 更新FPS显示
+            document.getElementById('fps-counter').textContent = `${this.fps} FPS`;
+          }
+        }
+        
+        requestAnimationFrame(() => this.gameLoop());
+      },
+      
+      // 更新游戏状态
+      update: function() {
+        // 在实际实现中，这里会调用WASM核心的更新函数
+        // 这里仅做模拟
+      },
+      
+      // 渲染游戏画面
+      render: function() {
+        if (!this.ctx) return;
+        
+        const ctx = this.ctx;
+        const width = this.canvas.width;
+        const height = this.canvas.height;
+        
+        // 清空画布
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, width, height);
+        
+        // 绘制模拟游戏画面（这里使用随机生成的图案）
+        // 在实际实现中，这里会从WASM核心获取帧缓冲区数据
+        const time = Date.now() / 1000;
+        
+        // 绘制背景网格
+        for (let y = 0; y < height; y += 16) {
+          for (let x = 0; x < width; x += 16) {
+            const color = Math.floor(Math.sin(x / 32 + y / 32 + time) * 128 + 128);
+            ctx.fillStyle = `rgb(${color}, ${Math.floor(color * 0.8)}, ${Math.floor(color * 0.6)})`;
+            ctx.fillRect(x, y, 16, 16);
+          }
+        }
+        
+        // 绘制移动的精灵
+        const spriteX = Math.sin(time * 2) * (width / 2 - 32) + width / 2;
+        const spriteY = Math.cos(time * 1.5) * (height / 2 - 32) + height / 2;
+        
+        ctx.fillStyle = '#FF006E';
+        ctx.fillRect(spriteX - 16, spriteY - 16, 32, 32);
+        
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(spriteX - 8, spriteY - 8, 16, 16);
+        
+        // 绘制游戏信息
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'left';
+        ctx.fillText('TouchGBA 模拟器', 10, 20);
+        ctx.fillText('模拟游戏运行中...', 10, 40);
+        ctx.fillText(`FPS: ${this.fps}`, 10, 60);
+      },
+      
+      // 按键按下
+      keyDown: function(key) {
+        console.log('按键按下:', key);
+        // 在实际实现中，这里会将按键事件传递给WASM核心
+      },
+      
+      // 按键释放
+      keyUp: function(key) {
+        console.log('按键释放:', key);
+        // 在实际实现中，这里会将按键事件传递给WASM核心
+      },
+      
+      // 暂停游戏
+      pause: function() {
+        this.isRunning = false;
+        document.getElementById('game-overlay').classList.remove('hidden');
+      },
+      
+      // 继续游戏
+      resume: function() {
+        this.isRunning = true;
+        document.getElementById('game-overlay').classList.add('hidden');
+        this.lastFrameTime = Date.now();
+        requestAnimationFrame(() => this.gameLoop());
+      },
+      
+      // 重置游戏
+      reset: function() {
+        if (this.romLoaded) {
+          this.isRunning = true;
+          document.getElementById('game-overlay').classList.add('hidden');
+          this.lastFrameTime = Date.now();
+          this.frameCount = 0;
+          this.lastFpsUpdate = Date.now();
+          requestAnimationFrame(() => this.gameLoop());
+          showToast('游戏已重置');
+        }
+      },
+      
+      // 保存游戏状态
+      saveState: function() {
+        if (this.romLoaded) {
+          // 在实际实现中，这里会从WASM核心获取游戏状态并保存
+          // 这里仅做模拟
+          try {
+            const stateData = JSON.stringify({
+              timestamp: Date.now(),
+              game: '模拟游戏状态'
+            });
+            
+            localStorage.setItem('gba-save-state', stateData);
+            showToast('游戏状态已保存');
+            return true;
+          } catch (error) {
+            console.error('保存游戏状态失败:', error);
+            showToast('保存失败: ' + error.message);
+            return false;
+          }
+        } else {
+          showToast('没有加载游戏');
+          return false;
+        }
+      },
+      
+      // 加载游戏状态
+      loadState: function() {
+        if (this.romLoaded) {
+          // 在实际实现中，这里会加载保存的游戏状态并传递给WASM核心
+          // 这里仅做模拟
+          try {
+            const stateData = localStorage.getItem('gba-save-state');
+            
+            if (stateData) {
+              const state = JSON.parse(stateData);
+              showToast('已加载保存的状态');
+              return true;
+            } else {
+              showToast('没有找到保存的状态');
+              return false;
+            }
+          } catch (error) {
+            console.error('加载游戏状态失败:', error);
+            showToast('加载失败: ' + error.message);
+            return false;
+          }
+        } else {
+          showToast('没有加载游戏');
+          return false;
+        }
+      }
+    };
+
+    // 应用初始化
+    document.addEventListener('DOMContentLoaded', function() {
+      // 获取Canvas元素
+      const canvas = document.getElementById('game-canvas');
+      
+      // 初始化模拟器
+      if (!GBACore.init(canvas)) {
+        alert('初始化模拟器失败');
+        return;
+      }
+      
+      // 设置Canvas样式以适应容器
+      resizeCanvas();
+      window.addEventListener('resize', resizeCanvas);
+      
+      // 初始化按键事件
+      initKeyEvents();
+      
+      // 初始化菜单事件
+      initMenuEvents();
+      
+      // 初始化触屏控制
+      initTouchControls();
+    });
+
+    // 调整Canvas大小以适应容器
+    function resizeCanvas() {
+      const canvas = document.getElementById('game-canvas');
+      const container = document.getElementById('game-container');
+      
+      if (!canvas || !container) return;
+      
+      // 获取容器尺寸
+      const containerWidth = container.clientWidth;
+      const containerHeight = container.clientHeight;
+      
+      // 计算Canvas的缩放比例
+      const scaleX = containerWidth / canvas.width;
+      const scaleY = containerHeight / canvas.height;
+      const scale = Math.min(scaleX, scaleY);
+      
+      // 设置Canvas样式
+      canvas.style.width = `${canvas.width * scale}px`;
+      canvas.style.height = `${canvas.height * scale}px`;
+    }
+
+    // 初始化按键事件
+    function initKeyEvents() {
+      // 方向键
+      document.getElementById('btn-up').addEventListener('touchstart', () => GBACore.keyDown('up'));
+      document.getElementById('btn-up').addEventListener('touchend', () => GBACore.keyUp('up'));
+      document.getElementById('btn-down').addEventListener('touchstart', () => GBACore.keyDown('down'));
+      document.getElementById('btn-down').addEventListener('touchend', () => GBACore.keyUp('down'));
+      document.getElementById('btn-left').addEventListener('touchstart', () => GBACore.keyDown('left'));
+      document.getElementById('btn-left').addEventListener('touchend', () => GBACore.keyUp('left'));
+      document.getElementById('btn-right').addEventListener('touchstart', () => GBACore.keyDown('right'));
+      document.getElementById('btn-right').addEventListener('touchend', () => GBACore.keyUp('right'));
+      
+      // 功能键
+      document.getElementById('btn-a').addEventListener('touchstart', () => GBACore.keyDown('a'));
+      document.getElementById('btn-a').addEventListener('touchend', () => GBACore.keyUp('a'));
+      document.getElementById('btn-b').addEventListener('touchstart', () => GBACore.keyDown('b'));
+      document.getElementById('btn-b').addEventListener('touchend', () => GBACore.keyUp('b'));
+      document.getElementById('btn-l').addEventListener('touchstart', () => GBACore.keyDown('l'));
+      document.getElementById('btn-l').addEventListener('touchend', () => GBACore.keyUp('l'));
+      document.getElementById('btn-r').addEventListener('touchstart', () => GBACore.keyDown('r'));
+      document.getElementById('btn-r').addEventListener('touchend', () => GBACore.keyUp('r'));
+      document.getElementById('btn-start').addEventListener('touchstart', () => GBACore.keyDown('start'));
+      document.getElementById('btn-start').addEventListener('touchend', () => GBACore.keyUp('start'));
+      document.getElementById('btn-select').addEventListener('touchstart', () => GBACore.keyDown('select'));
+      document.getElementById('btn-select').addEventListener('touchend', () => GBACore.keyUp('select'));
+      
+      // 暂停/继续按钮
+      document.getElementById('resume-btn').addEventListener('click', () => GBACore.resume());
+      document.getElementById('restart-btn').addEventListener('click', () => GBACore.reset());
+      
+      // 键盘控制（用于调试）
+      document.addEventListener('keydown', function(e) {
+        switch(e.key) {
+          case 'ArrowUp': GBACore.keyDown('up'); break;
+          case 'ArrowDown': GBACore.keyDown('down'); break;
+          case 'ArrowLeft': GBACore.keyDown('left'); break;
+          case 'ArrowRight': GBACore.keyDown('right'); break;
+          case 'x': GBACore.keyDown('a'); break;
+          case 'z': GBACore.keyDown('b'); break;
+          case 'a': GBACore.keyDown('l'); break;
+          case 's': GBACore.keyDown('r'); break;
+          case 'Enter': GBACore.keyDown('start'); break;
+          case 'Shift': GBACore.keyDown('select'); break;
+          case 'p': GBACore.pause(); break;
+        }
+      });
+      
+      document.addEventListener('keyup', function(e) {
+        switch(e.key) {
+          case 'ArrowUp': GBACore.keyUp('up'); break;
+          case 'ArrowDown': GBACore.keyUp('down'); break;
+          case 'ArrowLeft': GBACore.keyUp('left'); break;
+          case 'ArrowRight': GBACore.keyUp('right'); break;
+          case 'x': GBACore.keyUp('a'); break;
+          case 'z': GBACore.keyUp('b'); break;
+          case 'a': GBACore.keyUp('l'); break;
+          case 's': GBACore.keyUp('r'); break;
+          case 'Enter': GBACore.keyUp('start'); break;
+          case 'Shift': GBACore.keyUp('select'); break;
+        }
+      });
+    }
+
+    // 初始化菜单事件
+    function initMenuEvents() {
+      // 菜单按钮
+      document.getElementById('menu-btn').addEventListener('click', function() {
+        document.getElementById('menu-overlay').classList.remove('hidden');
+        GBACore.pause();
+      });
+      
+      // 关闭菜单
+      document.getElementById('close-menu').addEventListener('click', function() {
+        document.getElementById('menu-overlay').classList.add('hidden');
+        GBACore.resume();
+      });
+      
+      // 加载ROM文件
+      document.getElementById('load-rom-btn').addEventListener('click', function() {
+        document.getElementById('rom-file').click();
+      });
+      
+      document.getElementById('rom-file').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        
+        // 检查文件格式
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (ext !== 'gba' && ext !== 'zip') {
+          showToast('不支持的文件格式，请选择.gba或.zip文件');
+          return;
+        }
+        
+        // 读取文件
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          const fileData = e.target.result;
+          GBACore.loadROM(fileData);
+          document.getElementById('menu-overlay').classList.add('hidden');
+        };
+        reader.onerror = function() {
+          showToast('读取文件失败');
+        };
+        reader.readAsArrayBuffer(file);
+      });
+      
+      // 保存状态
+      document.getElementById('save-state-btn').addEventListener('click', function() {
+        GBACore.saveState();
+      });
+      
+      // 加载状态
+      document.getElementById('load-state-btn').addEventListener('click', function() {
+        GBACore.loadState();
+      });
+      
+      // 滤镜选择
+      document.getElementById('filter-select').addEventListener('change', function(e) {
+        const filter = e.target.value;
+        const gameContainer = document.getElementById('game-container');
+        
+        // 移除所有滤镜类
+        gameContainer.classList.remove('crt-effect');
+        
+        // 添加选中的滤镜
+        if (filter === 'crt') {
+          gameContainer.classList.add('crt-effect');
+        }
+        
+        showToast(`已应用${e.target.options[e.target.selectedIndex].text}滤镜`);
+      });
+      
+      // 按键透明度
+      document.getElementById('opacity-slider').addEventListener('input', function(e) {
+        const opacity = e.target.value;
+        const buttons = document.querySelectorAll('#controls-container button');
+        
+        buttons.forEach(button => {
+          button.style.opacity = opacity;
+        });
+        
+        showToast(`按键透明度已设置为${Math.round(opacity * 100)}%`);
+      });
+      
+      // 声音开关
+      let soundEnabled = true;
+      document.getElementById('sound-toggle').addEventListener('click', function() {
+        soundEnabled = !soundEnabled;
+        this.innerHTML = soundEnabled ? 
+          '<i class="fa fa-volume-up mr-2"></i>开启' : 
+          '<i class="fa fa-volume-off mr-2"></i>关闭';
+        
+        showToast(`声音已${soundEnabled ? '开启' : '关闭'}`);
+      });
+      
+      // 关于按钮
+      document.getElementById('about-btn').addEventListener('click', function() {
+        document.getElementById('about-dialog').classList.remove('hidden');
+      });
+      
+      // 关闭关于对话框
+      document.getElementById('close-about').addEventListener('click', function() {
+        document.getElementById('about-dialog').classList.add('hidden');
+      });
+    }
+
+    // 初始化触屏控制
+    function initTouchControls() {
+      // 防止触摸事件的默认行为
+      document.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+      }, { passive: false });
+      
+      document.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+      }, { passive: false });
+      
+      // 为每个按钮添加触摸事件
+      const buttons = document.querySelectorAll('#controls-container button');
+      
+      buttons.forEach(button => {
+        button.addEventListener('touchstart', function() {
+          const key = this.id.replace('btn-', '');
+          GBACore.keyDown(key);
+          this.classList.add('active:scale-95');
+        });
+        
+        button.addEventListener('touchend', function() {
+          const key = this.id.replace('btn-', '');
+          GBACore.keyUp(key);
+          this.classList.remove('active:scale-95');
+        });
+        
+        button.addEventListener('touchcancel', function() {
+          const key = this.id.replace('btn-', '');
+          GBACore.keyUp(key);
+          this.classList.remove('active:scale-95');
+        });
+      });
+    }
+
+    // 显示提示消息
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      const toastMessage = document.getElementById('toast-message');
+      
+      toastMessage.textContent = message;
+      toast.classList.remove('hidden');
+      
+      clearTimeout(window.toastTimeout);
+      window.toastTimeout = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2000);
+    }
+  </script>
+</body>
+</html>
